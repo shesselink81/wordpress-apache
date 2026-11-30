@@ -1,4 +1,4 @@
-FROM wordpress:7-php8.5-apache
+FROM wordpress:7-php8.6-apache
 RUN apt-get update && apt-get install -y --no-install-recommends libmemcached-dev zlib1g-dev \
 	&& pecl install memcached-3.4.0 \
 	&& docker-php-ext-enable memcached
