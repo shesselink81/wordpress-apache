@@ -1,0 +1,76 @@
+name: Update Repo Description
+
+# Sets the repository description to the current WordPress appVersion and the
+# exact PHP version inside the published wordpress-alpine image, e.g.
+#   Custom wordpress 7.1.5 image with php 8.5.1, nginx, memcached.
+#
+# GITHUB_TOKEN can't edit repository settings, so this needs a secret
+# REPO_ADMIN_TOKEN: a fine-grained PAT for this repo with
+# "Administration: Read and write". Without it the job is skipped with a warning.
+
+on:
+  # Called by auto-tag.yml after the wordpress-alpine image is built.
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Image tag to read the PHP version from'
+        required: true
+        type: string
+    secrets:
+      REPO_ADMIN_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Image tag to read the PHP version from'
+        required: false
+        default: 'latest'
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  update-description:
+    name: Update description
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != 'latest' && inputs.tag || github.ref }}
+
+      - name: Log into ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Read versions
+        id: versions
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/wordpress-alpine:${{ inputs.tag }}
+        run: |
+          APP=$(grep '^appVersion:' wordpress-alpine/chart/source/Chart.yaml | sed 's/appVersion: *//;s/"//g;s/ *#.*//;s/[[:space:]]*$//')
+          PHP=$(docker run --rm --entrypoint php "$IMAGE" -r 'echo PHP_VERSION;')
+          if ! echo "$APP" | grep -Eq '^[0-9]+(\.[0-9]+)+$' || ! echo "$PHP" | grep -Eq '^[0-9]+(\.[0-9]+)+$'; then
+            echo "::error::Unexpected versions: appVersion='$APP' php='$PHP'"
+            exit 1
+          fi
+          echo "WordPress $APP, PHP $PHP (from $IMAGE)"
+          echo "description=Custom wordpress $APP image with php $PHP, nginx, memcached." >> "$GITHUB_OUTPUT"
+
+      - name: Update description
+        env:
+          GH_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+          DESCRIPTION: ${{ steps.versions.outputs.description }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::REPO_ADMIN_TOKEN secret not set; description not updated. Wanted: $DESCRIPTION"
+            exit 0
+          fi
+          CURRENT=$(gh repo view "${{ github.repository }}" --json description -q .description)
+          if [ "$CURRENT" = "$DESCRIPTION" ]; then
+            echo "Description already up to date."
+            exit 0
+          fi
+          gh repo edit "${{ github.repository }}" --description "$DESCRIPTION"
+          echo "Description: '$CURRENT' -> '$DESCRIPTION'"
