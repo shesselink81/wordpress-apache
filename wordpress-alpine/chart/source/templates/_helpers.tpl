@@ -184,3 +184,11 @@ Returns: registry/repository:tag (e.g. "docker.io/wordpress:6.8.3-php8.1-apache"
 {{- end -}}
 {{- end -}}
 
+
+{{/*
+Selector for the WordPress web pod (nginx + php-fpm)
+*/}}
+{{- define "wordpress-alpine.webSelector" -}}
+{{ include "wordpress-alpine.selectorLabels" . }}
+app.kubernetes.io/component: web
+{{- end -}}

@@ -160,3 +160,51 @@ secrets:
     userPassword: "userpassword"
   stringData: {}
   data: {}
+
+# Cilium network policies (CiliumNetworkPolicy, cilium.io/v2), one set per release.
+# Rendered only when enabled AND the cluster serves cilium.io/v2
+# (for `helm template` pass --api-versions cilium.io/v2).
+networkPolicy:
+  enabled: false
+  ingress:
+    # Who may reach nginx (port 8080 + nginx.service.port)
+    fromEndpoints:
+      - matchLabels:
+          io.kubernetes.pod.namespace: traefik
+          app.kubernetes.io/name: traefik
+  egress:
+    dns:
+      enabled: true
+      # Route lookups through the Cilium DNS proxy (needed for toFQDNs, DNS visibility in Hubble)
+      proxy: true
+      endpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+    # WordPress calling its own public URL (loopback through the gateway)
+    gatewayLoopback:
+      enabled: true
+      endpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: traefik
+            app.kubernetes.io/name: traefik
+      ports: ["8443"]
+    # Telemetry targets, e.g.
+    # - endpoints: [{matchLabels: {io.kubernetes.pod.namespace: monitoring, app.kubernetes.io/name: alloy}}]
+    #   ports: ["4317", "4318"]
+    otel: []
+    internet:
+      enabled: true
+      ports: ["80", "443"]
+      # When non-empty: toFQDNs (matchName/matchPattern entries) instead of the CIDR set below
+      toFQDNs: []
+      except: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16"]
+      exceptV6: ["fc00::/7", "fe80::/10"]
+    # Raw egress rules to reach externalDatabase.host (toEndpoints / toCIDR / toFQDNs + toPorts)
+    externalDatabase: []
+  mariadb:
+    # Additional clients of the bundled MariaDB (e.g. phpmyadmin or another WordPress release)
+    extraFromEndpoints: []
+  # Raw rules appended to the web policy
+  extraIngress: []
+  extraEgress: []

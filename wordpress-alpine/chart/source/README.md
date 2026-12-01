@@ -98,3 +98,41 @@ wordpress:
   init:
     enabled: true
 ```
+
+## 🔒 Cilium Network Policies (optional)
+
+Set `networkPolicy.enabled: true` to deploy `CiliumNetworkPolicy` (cilium.io/v2) objects for this release. They are only rendered when the cluster serves `cilium.io/v2` (with `helm template`, pass `--api-versions cilium.io/v2`). All selectors use the release's `app.kubernetes.io/instance`, so releases never allow each other implicitly.
+
+| Policy | Rendered when | Allows |
+|---|---|---|
+| `<fullname>-web` | always | ingress from `networkPolicy.ingress.fromEndpoints` to nginx (8080 + `nginx.service.port`); egress to the release's MariaDB (3306) and memcached (11211) when enabled, DNS, gateway loopback, `egress.otel`, internet, `egress.externalDatabase`, `extraEgress` |
+| `<fullname>-mariadb` | `mariadb.enabled` | ingress 3306 from the web pod + `networkPolicy.mariadb.extraFromEndpoints` |
+| `<fullname>-memcached` | `memcached.enabled` | ingress 11211 from the web pod |
+| `<fullname>-restart` | `wordpress.restartCronJob.enabled` | egress to the API server (6443) |
+
+```yaml
+networkPolicy:
+  enabled: true
+  ingress:
+    fromEndpoints:
+      - matchLabels:
+          io.kubernetes.pod.namespace: traefik
+          app.kubernetes.io/name: traefik
+  egress:
+    otel:
+      - endpoints:
+          - matchLabels:
+              io.kubernetes.pod.namespace: monitoring
+              app.kubernetes.io/name: alloy
+        ports: ["4317", "4318"]
+    internet:
+      enabled: true
+      toFQDNs: []          # e.g. [{matchPattern: "*.wordpress.org"}]; requires egress.dns.proxy: true
+    externalDatabase: []   # raw egress rules when using externalDatabase.host
+  mariadb:
+    extraFromEndpoints:    # e.g. phpmyadmin
+      - matchLabels:
+          app.kubernetes.io/name: phpmyadmin
+```
+
+Note: once enabled, the selected pods are default-deny in the directions these policies cover; add anything else (extra integrations, other clients) via `extraIngress` / `extraEgress`.

@@ -1,0 +1,184 @@
+{{- if and .Values.networkPolicy.enabled (.Capabilities.APIVersions.Has "cilium.io/v2") }}
+{{- $np := .Values.networkPolicy }}
+{{- $fullname := include "wordpress-alpine.fullname" . }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $fullname }}-web
+  labels:
+    {{- include "wordpress-alpine.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "wordpress-alpine.webSelector" . | nindent 6 }}
+  ingress:
+    {{- with $np.ingress.fromEndpoints }}
+    - fromEndpoints:
+        {{- toYaml . | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+            {{- if ne (toString $.Values.nginx.service.port) "8080" }}
+            - port: {{ $.Values.nginx.service.port | quote }}
+              protocol: TCP
+            {{- end }}
+    {{- end }}
+    {{- with $np.extraIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  egress:
+    {{- if .Values.mariadb.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/name: mariadb
+      toPorts:
+        - ports:
+            - port: "3306"
+              protocol: TCP
+    {{- end }}
+    {{- with $np.egress.externalDatabase }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if .Values.memcached.enabled }}
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/instance: {{ .Release.Name }}
+            app.kubernetes.io/name: memcached
+      toPorts:
+        - ports:
+            - port: "11211"
+              protocol: TCP
+    {{- end }}
+    {{- if $np.egress.dns.enabled }}
+    - toEndpoints:
+        {{- toYaml $np.egress.dns.endpoints | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          {{- if $np.egress.dns.proxy }}
+          rules:
+            dns:
+              - matchPattern: "*"
+          {{- end }}
+    {{- end }}
+    {{- if $np.egress.gatewayLoopback.enabled }}
+    - toEndpoints:
+        {{- toYaml $np.egress.gatewayLoopback.endpoints | nindent 8 }}
+      toPorts:
+        - ports:
+            {{- range $np.egress.gatewayLoopback.ports }}
+            - port: {{ . | quote }}
+              protocol: TCP
+            {{- end }}
+    {{- end }}
+    {{- range $np.egress.otel }}
+    - toEndpoints:
+        {{- toYaml .endpoints | nindent 8 }}
+      toPorts:
+        - ports:
+            {{- range .ports }}
+            - port: {{ . | quote }}
+              protocol: TCP
+            {{- end }}
+    {{- end }}
+    {{- with $np.egress.internet }}
+    {{- if .enabled }}
+    {{- if .toFQDNs }}
+    - toFQDNs:
+        {{- toYaml .toFQDNs | nindent 8 }}
+    {{- else }}
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: {{ toJson .except }}
+        - cidr: ::/0
+          except: {{ toJson .exceptV6 }}
+    {{- end }}
+      toPorts:
+        - ports:
+            {{- range .ports }}
+            - port: {{ . | quote }}
+              protocol: TCP
+            {{- end }}
+    {{- end }}
+    {{- end }}
+    {{- with $np.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- if .Values.mariadb.enabled }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $fullname }}-mariadb
+  labels:
+    {{- include "wordpress-alpine.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: mariadb
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            {{- include "wordpress-alpine.webSelector" . | nindent 12 }}
+        {{- with $np.mariadb.extraFromEndpoints }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      toPorts:
+        - ports:
+            - port: "3306"
+              protocol: TCP
+  egress:
+    - {}
+{{- end }}
+{{- if .Values.memcached.enabled }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $fullname }}-memcached
+  labels:
+    {{- include "wordpress-alpine.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: memcached
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            {{- include "wordpress-alpine.webSelector" . | nindent 12 }}
+      toPorts:
+        - ports:
+            - port: "11211"
+              protocol: TCP
+  egress:
+    - {}
+{{- end }}
+{{- if .Values.wordpress.restartCronJob.enabled }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $fullname }}-restart
+  labels:
+    {{- include "wordpress-alpine.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "wordpress-alpine.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: restart
+  egress:
+    - toEntities:
+        - kube-apiserver
+        - host          # apiserver restart: node IP briefly loses kube-apiserver identity
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+{{- end }}
+{{- end }}
