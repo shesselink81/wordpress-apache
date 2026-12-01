@@ -41,8 +41,8 @@ This chart deploys:
 | ------------- | ------------------------------------------------ |
 | WordPress FPM | `ghcr.io/shesselink81/wordpress-alpine:7.1.3.0` |
 | Nginx         | `ghcr.io/shesselink81/nginx-alpine:7.1.3.0`     |
-| Init (WP-CLI) | `wordpress:cli-php8.5`                           |
-| Database      | `mariadb:12.3.3`                                 |
+| Init (WP-CLI) | `wordpress:cli-php8.6`                           |
+| Database      | `mariadb:12.3.4`                                 |
 
 # PHP version
 8.4.27  Patched version PHP2shell CVE's
