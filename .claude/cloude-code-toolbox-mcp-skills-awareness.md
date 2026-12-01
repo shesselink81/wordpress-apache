@@ -1,6 +1,6 @@
 # Claude Code ToolBox — MCP & Skills awareness
 
-_Generated: 2026-11-21T00:54:36.886Z_
+_Generated: 2026-12-01T15:59:04.752Z_
 
 ## How to use this report
 
