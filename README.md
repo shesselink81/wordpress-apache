@@ -1,20 +1,14 @@
 # wordpress-images
 
-Custom wordpress Docker images
+Custom WordPress Docker images (PHP-FPM alpine + nginx alpine)
 
-Docker Compose apache example:
-```console
-git clone https://github.com/shesselink81/wordpress-apache.git
-cd wordpress-apache
-docker compose up -d
-```
-Docker Compose alpine example:
+Docker Compose example:
 ```console
 git clone https://github.com/shesselink81/wordpress-apache.git
 cd wordpress-apache/wordpress-alpine
 docker compose up -d
 ```
-Helm Chart Alpine:
+Helm Chart:
 <https://wp.charts.hessel.cloud/> (classic repo) or `oci://ghcr.io/shesselink81/charts/wordpress-alpine` (OCI)
 
 Docker images:
@@ -23,8 +17,8 @@ Docker images:
 Version info:
 
 * Wordpress version:  7.1
-* PHP version:        8.6
+* PHP version:        8.4
 
 Installed php extensions:
 
-* memcached: v3.4.0
+* memcached
