@@ -4,12 +4,19 @@ on:
   push:
     tags:
       - '7.*'   # Trigger op tags zoals v1.0.0, v2.3.1 etc.
+  # Called by auto-tag.yml: tags pushed with GITHUB_TOKEN don't trigger the push event above.
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to build (e.g. 7.1.5.2)'
+        required: true
+        type: string
 
 env:
   # Use docker.io for Docker Hub if empty
   REGISTRY: ghcr.io
   # github.repository as <account>/<repo>
-  IMAGE_NAME: ${{ github.actor }}/nginx-alpine
+  IMAGE_NAME: ${{ github.repository_owner }}/nginx-alpine
 
 jobs:
   build:
@@ -23,6 +30,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       -
         name: Docker meta
@@ -31,6 +40,11 @@ jobs:
         with:
           images: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # Tag push: <tag> + latest (latest=auto). workflow_call: same tags set explicitly.
+          tags: |
+            type=ref,event=tag
+            type=raw,value=${{ inputs.tag || 'unused' }},enable=${{ inputs.tag != '' }}
+            type=raw,value=latest,enable=${{ inputs.tag != '' }}
       -
         # Add support for more platforms with QEMU (optional)
         # https://github.com/docker/setup-qemu-action
@@ -63,11 +77,13 @@ jobs:
           targets: build
 
       - name: Create artifact (example)
+        if: inputs.tag == ''
         run: |
           mkdir output
           echo "build completed for $GITHUB_REF_NAME" > output/info.txt
 
       - name: Upload artifact
+        if: inputs.tag == ''
         uses: actions/upload-artifact@v4
         with:
           name: build-output
@@ -76,6 +92,7 @@ jobs:
   release:
       name: Create GitHub Release
       needs: build
+      if: inputs.tag == ''
       runs-on: ubuntu-latest
 
       steps:

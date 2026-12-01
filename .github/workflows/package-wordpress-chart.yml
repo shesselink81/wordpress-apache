@@ -19,8 +19,9 @@ jobs:
   package:
     # Skip pushes made by this workflow's own commit, otherwise packaging
     # the chart (which touches files under the trigger path) would
-    # re-trigger itself indefinitely.
-    if: github.actor != 'github-actions[bot]'
+    # re-trigger itself indefinitely. Manual/dispatched runs (e.g. from
+    # auto-tag.yml, whose actor is github-actions[bot]) always run.
+    if: github.event_name == 'workflow_dispatch' || github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
 
     steps:

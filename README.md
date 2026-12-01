@@ -17,7 +17,7 @@ Docker images:
 Version info:
 
 * Wordpress version:  7.1
-* PHP version:        8.4
+* PHP version:        8.5
 
 Installed php extensions:
 

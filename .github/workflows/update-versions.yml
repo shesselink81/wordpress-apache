@@ -9,6 +9,7 @@ on:
 permissions:
   contents: write
   packages: read
+  actions: write
 
 jobs:
   update-versions:
@@ -67,14 +68,11 @@ jobs:
           git commit -m "chore: auto-update WordPress Helm chart to ${{ steps.version.outputs.tag }}"
           git push origin main
 
-      - name: Create GitHub Release
+      # The push above uses GITHUB_TOKEN, so it doesn't trigger auto-tag.yml by
+      # itself. auto-tag.yml creates the <appVersion>.N tag, builds both images,
+      # creates the release and repackages the chart.
+      - name: Start auto-tag release
         if: steps.changes.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${{ steps.version.outputs.tag }}"
-          NOTES=$(printf 'Auto-updated wordpress-alpine Helm chart.\n\nNew WordPress version: %s' "$TAG")
-          gh release create "$TAG" \
-            --title "wordpress-alpine $TAG" \
-            --notes "$NOTES" \
-            --latest
+        run: gh workflow run auto-tag.yml --repo "${{ github.repository }}" --ref main

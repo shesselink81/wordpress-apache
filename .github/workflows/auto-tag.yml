@@ -1,0 +1,180 @@
+name: Auto Tag and Release
+
+# Creates the next <appVersion>.<N> tag, builds both images, publishes one
+# GitHub release and points the Helm chart at the new image tag.
+#
+# Tags pushed with GITHUB_TOKEN don't trigger other workflows, so the image
+# builds are called directly as reusable workflows instead of via the tag push.
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "wordpress-alpine/**"
+      - "!wordpress-alpine/chart/**"
+  workflow_dispatch:
+
+concurrency:
+  group: auto-tag
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: Create tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine next tag
+        id: next
+        run: |
+          APP=$(grep '^appVersion:' wordpress-alpine/chart/source/Chart.yaml | sed 's/appVersion: *//;s/"//g;s/ *#.*//;s/[[:space:]]*$//')
+          if ! echo "$APP" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Unexpected appVersion '$APP' in Chart.yaml"
+            exit 1
+          fi
+          PATTERN="^$(printf '%s' "$APP" | sed 's/\./\\./g')\.[0-9]+$"
+
+          # Re-run of the same commit: reuse its tag instead of creating a new one.
+          EXISTING=$(git tag --points-at HEAD | grep -E "$PATTERN" | sort -V | tail -n1 || true)
+          if [ -n "$EXISTING" ]; then
+            echo "Commit already tagged as $EXISTING, reusing it."
+            echo "tag=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "push=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          LAST=$(git tag -l "${APP}.*" | grep -E "$PATTERN" | sort -V | tail -n1 || true)
+          if [ -z "$LAST" ]; then N=0; else N=$(( ${LAST##*.} + 1 )); fi
+          TAG="${APP}.${N}"
+          echo "Last tag: ${LAST:-none} -> new tag: $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "push=true" >> "$GITHUB_OUTPUT"
+
+      - name: Push tag
+        if: steps.next.outputs.push == 'true'
+        env:
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release version $TAG"
+          git push origin "$TAG"
+
+  build-wordpress:
+    name: Build wordpress-alpine
+    needs: tag
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/docker-publish-alpine.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+
+  build-nginx:
+    name: Build nginx-alpine
+    needs: tag
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/docker-publish-nginx-alpine.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+
+  release:
+    name: Create GitHub release
+    needs: [tag, build-wordpress, build-nginx]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."
+            exit 0
+          fi
+          NOTES=$(printf '🚀 **Automatische release gebouwd met GitHub Actions**\n- Commit: %s\n- Tag: %s\n\nImages:\n- `ghcr.io/%s/wordpress-alpine:%s`\n- `ghcr.io/%s/nginx-alpine:%s`' \
+            "${{ github.sha }}" "$TAG" "${{ github.repository_owner }}" "$TAG" "${{ github.repository_owner }}" "$TAG")
+          gh release create "$TAG" \
+            --repo "${{ github.repository }}" \
+            --verify-tag \
+            --title "Release $TAG" \
+            --notes "$NOTES" \
+            --latest
+
+  sync-chart:
+    name: Point Helm chart at new images
+    needs: [tag, build-wordpress, build-nginx]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Update image tags
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          for f in wordpress-alpine/chart/source/values.yaml \
+                   wordpress-alpine/chart/source/README.md \
+                   wordpress-alpine/chart/index.html; do
+            sed -i -E \
+              -e "s#(ghcr\.io/[A-Za-z0-9_-]+/wordpress-alpine:)[0-9][0-9.]*#\1${TAG}#g" \
+              -e "s#(ghcr\.io/[A-Za-z0-9_-]+/nginx-alpine:)[0-9][0-9.]*#\1${TAG}#g" \
+              "$f"
+          done
+          git diff --stat
+
+      - name: Commit and push
+        id: push
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+        run: |
+          if [ -z "$(git status --porcelain -- wordpress-alpine/chart)" ]; then
+            echo "Chart already points at $TAG."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add wordpress-alpine/chart
+          git commit -m "chore: point wordpress-alpine chart at images ${TAG}"
+          for i in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "pushed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git pull --rebase origin main
+          done
+          echo "::error::Could not push chart update to main"
+          exit 1
+
+      # The push above uses GITHUB_TOKEN, so it doesn't trigger the chart
+      # packaging workflow by itself. Pages redeploys after packaging (workflow_run).
+      - name: Package chart
+        if: steps.push.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run package-wordpress-chart.yml --repo "${{ github.repository }}" --ref main
