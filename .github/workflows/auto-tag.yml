@@ -95,6 +95,18 @@ jobs:
     with:
       tag: ${{ needs.tag.outputs.tag }}
 
+  description:
+    name: Update repo description
+    needs: [tag, build-wordpress]
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/update-description.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    secrets:
+      REPO_ADMIN_TOKEN: ${{ secrets.REPO_ADMIN_TOKEN }}
+
   release:
     name: Create GitHub release
     needs: [tag, build-wordpress, build-nginx]
