@@ -5,9 +5,8 @@
 
 .DESCRIPTION
     Bevraagt Docker Hub en de WordPress API voor nieuwere versies van:
-      - WordPress (Apache, FPM-alpine, CLI varianten)
+      - WordPress (FPM-alpine, CLI varianten)
       - MariaDB
-      - PECL memcached extensie
 
     Past automatisch bij: Dockerfiles, docker-compose.yml,
     Helm Chart.yaml, values.yaml en README bestanden.
@@ -127,31 +126,6 @@ function Get-LatestMariaDBTag {
     return Get-HighestVersion -Versions $semver
 }
 
-function Get-LatestWordPressApacheTag {
-    param([string]$CurrentTag)
-    Write-Info 'Ophalen WordPress Apache PHP tags...'
-
-    $latestWp = Get-LatestWordPressVersion
-    $wpMajor  = if ($latestWp -match '^(\d+)\.') { $Matches[1] }
-                elseif ($CurrentTag -match '^(\d+)-php') { $Matches[1] }
-                else { '7' }
-
-    $tags       = Get-DockerHubTags -Image 'wordpress' -Filter "$wpMajor-php"
-    $apacheTags = $tags | Where-Object { $_ -match "^$wpMajor-php\d+\.\d+-apache$" }
-
-    if (-not $apacheTags) {
-        $curMajor   = if ($CurrentTag -match '^(\d+)-php') { $Matches[1] } else { $wpMajor }
-        $tags       = Get-DockerHubTags -Image 'wordpress' -Filter "$curMajor-php"
-        $apacheTags = $tags | Where-Object { $_ -match "^$curMajor-php\d+\.\d+-apache$" }
-    }
-
-    if (-not $apacheTags) { return $null }
-
-    return $apacheTags | Sort-Object {
-        if ($_ -match 'php(\d+)\.(\d+)') { [long]([int]$Matches[1] * 100 + [int]$Matches[2]) } else { 0L }
-    } -Descending | Select-Object -First 1
-}
-
 function Get-LatestWordPressCliTag {
     Write-Info 'Ophalen WordPress CLI PHP tags...'
     $tags    = Get-DockerHubTags -Image 'wordpress' -Filter 'cli-php'
@@ -160,21 +134,6 @@ function Get-LatestWordPressCliTag {
     return $cliTags | Sort-Object {
         if ($_ -match 'cli-php(\d+)\.(\d+)') { [long]([int]$Matches[1] * 100 + [int]$Matches[2]) } else { 0L }
     } -Descending | Select-Object -First 1
-}
-
-function Get-LatestPeclExtensionVersion {
-    param([string]$Extension)
-    Write-Info "Ophalen PECL $Extension versie..."
-    try {
-        [xml]$xml = (Invoke-WebRequest -Uri "https://pecl.php.net/rest/r/$Extension/allreleases.xml" -TimeoutSec 15 -UseBasicParsing).Content
-        $stable   = $xml.a.r | Where-Object { $_.s -eq 'stable' } | Select-Object -ExpandProperty v
-        if (-not $stable) { return $null }
-        return Get-HighestVersion -Versions $stable
-    }
-    catch {
-        Write-Warn "PECL $Extension ophalen mislukt: $_"
-        return $null
-    }
 }
 
 # ----------- bestandswijziging -----------------------------------------------
@@ -220,18 +179,15 @@ if ($DryRun) { Write-Host '  MODUS: DRY RUN - geen bestanden worden gewijzigd' -
 
 # ----------- huidige versies lezen -------------------------------------------
 
-$rootDockerfile   = Read-FileText 'Dockerfile'
 $alpineDockerfile = Read-FileText 'wordpress-alpine\Dockerfile'
-$rootCompose      = Read-FileText 'docker-compose.yml'
 $alpineCompose    = Read-FileText 'wordpress-alpine\docker-compose.yml'
 $chartYamlText    = Read-FileText 'wordpress-alpine\chart\source\Chart.yaml'
 $valuesYamlText   = Read-FileText 'wordpress-alpine\chart\source\values.yaml'
 $rootReadme       = Read-FileText 'README.md'
 $chartReadme      = Read-FileText 'wordpress-alpine\chart\source\README.md'
 
-$curApacheTag     = if ($rootDockerfile   -match 'FROM wordpress:([^\s\r\n]+)')          { $Matches[1] } else { $null }
-$curFpmTag        = if ($alpineDockerfile -match 'FROM wordpress:(php[\d.]+-fpm-alpine)') { $Matches[1] } else { $null }
-$curCliTagRoot    = if ($rootCompose      -match 'image: wordpress:(cli-php[\d.]+)') { $Matches[1] } else { $null }
+$curFpmTag        = if ($alpineDockerfile -match 'FROM wordpress:((?:\d+-)?php[\d.]+-fpm-alpine)') { $Matches[1] } else { $null }
+$curFpmPrefix     = if ($curFpmTag -and $curFpmTag -match '^(\d+-)php') { $Matches[1] } else { '' }  # bv. '7-' (WordPress major pin)
 $curCliTagAlpine  = if ($alpineCompose    -match 'image: wordpress:(cli-php[\d.]+)') { $Matches[1] } else { $null }
 $debianCompose    = Read-FileText 'wordpress-alpine\docker-compose-debian.yml'
 $curCliTagDebian  = if ($debianCompose   -match 'image: wordpress:(cli-php[\d.]+)') { $Matches[1] } else { $null }
@@ -250,10 +206,8 @@ $curWpFpmHtmlImg  = if ($indexHtml        -match 'wordpress-alpine:(v[\d.]+)')  
 $curNginxHtmlImg  = if ($indexHtml        -match 'nginx-alpine:(v[\d.]+)')                                  { $Matches[1] } else { $null }
 $curAppVersion    = if ($chartYamlText    -match 'appVersion:\s+"?([\d.]+)"?')       { $Matches[1] } else { $null }
 $curWpVersion     = if ($valuesYamlText   -match 'version:\s+"?([\d.]+)"?')          { $Matches[1] } else { $null }
-$curPeclMemcached = if ($rootDockerfile   -match 'memcached-([\d.]+)')               { $Matches[1] } else { $null }
 $curReadmeWpVer   = if ($rootReadme       -match 'Wordpress version:\s+(\S+)')       { $Matches[1] } else { $null }
 $curReadmePhpVer  = if ($rootReadme       -match 'PHP version:\s+(\S+)')             { $Matches[1] } else { $null }
-$curReadmeMemcach = if ($rootReadme       -match 'memcached: v([\d.]+)')             { $Matches[1] } else { $null }
 
 # ----------- 1. WordPress appVersion -----------------------------------------
 
@@ -291,34 +245,10 @@ if ($latestWp -and $curAppVersion) {
     Write-Skip 'WordPress versie kon niet worden bepaald'
 }
 
-# ----------- 2. WordPress Apache base image ----------------------------------
-
-Write-Header 'WordPress Apache base image'
-if ($curApacheTag) {
-    Write-Info "Huidig: wordpress:$curApacheTag"
-    $latestApacheTag = Get-LatestWordPressApacheTag -CurrentTag $curApacheTag
-    Write-Info "Nieuwste: wordpress:$latestApacheTag"
-
-    if ($latestApacheTag -and $latestApacheTag -ne $curApacheTag) {
-        Update-FileText 'Dockerfile' `
-            "FROM wordpress:$curApacheTag" "FROM wordpress:$latestApacheTag" 'Dockerfile base image'
-
-        if ($latestApacheTag -match 'php(\d+\.\d+)' -and $curReadmePhpVer) {
-            $newPhp = $Matches[1]
-            Update-FileText 'README.md' `
-                "PHP version:        $curReadmePhpVer" "PHP version:        $newPhp" 'README.md PHP versie'
-        }
-    } else {
-        Write-Ok "WordPress Apache tag $curApacheTag is actueel"
-    }
-} else {
-    Write-Skip 'Geen Apache tag gevonden in Dockerfile'
-}
-
-# ----------- 3. WordPress CLI image ------------------------------------------
+# ----------- 2. WordPress CLI image ------------------------------------------
 
 Write-Header 'WordPress CLI image'
-$currentCliTag = if ($curCliTagAlpine) { $curCliTagAlpine } elseif ($curCliTagRoot) { $curCliTagRoot } else { $curCliTagValues }
+$currentCliTag = if ($curCliTagAlpine) { $curCliTagAlpine } else { $curCliTagValues }
 $latestCliTag  = Get-LatestWordPressCliTag
 
 if ($currentCliTag) {
@@ -327,10 +257,6 @@ if ($currentCliTag) {
 }
 
 if ($latestCliTag -and $currentCliTag -and $latestCliTag -ne $currentCliTag) {
-    if ($curCliTagRoot) {
-        Update-FileText 'docker-compose.yml' `
-            "image: wordpress:$curCliTagRoot" "image: wordpress:$latestCliTag" 'docker-compose.yml CLI image'
-    }
     if ($curCliTagAlpine) {
         Update-FileText 'wordpress-alpine\docker-compose.yml' `
             "image: wordpress:$curCliTagAlpine" "image: wordpress:$latestCliTag" 'wordpress-alpine/docker-compose.yml CLI image'
@@ -354,9 +280,13 @@ if ($latestCliTag -and $currentCliTag -and $latestCliTag -ne $currentCliTag) {
     # PHP versie in alpine Dockerfile bijwerken (FROM tag + LABEL)
     if ($latestCliTag -match 'cli-php(\d+\.\d+)') {
         $newPhp = $Matches[1]
+        if ($curReadmePhpVer -and $curReadmePhpVer -ne $newPhp) {
+            Update-FileText 'README.md' `
+                "PHP version:        $curReadmePhpVer" "PHP version:        $newPhp" 'README.md PHP versie'
+        }
         # FROM wordpress:phpX.X-fpm-alpine pinnen/bijwerken
         if ($curFpmTag) {
-            $newFpmTag = "php$newPhp-fpm-alpine"
+            $newFpmTag = "${curFpmPrefix}php$newPhp-fpm-alpine"
             if ($curFpmTag -ne $newFpmTag) {
                 Update-FileText 'wordpress-alpine\Dockerfile' `
                     "FROM wordpress:$curFpmTag" "FROM wordpress:$newFpmTag" 'alpine Dockerfile FROM tag'
@@ -377,7 +307,7 @@ if ($latestCliTag -and $currentCliTag -and $latestCliTag -ne $currentCliTag) {
     Write-Skip 'Geen CLI tag gevonden'
 }
 
-# ----------- 4. MariaDB image ------------------------------------------------
+# ----------- 3. MariaDB image ------------------------------------------------
 
 Write-Header 'MariaDB image'
 if ($curMariaDB) {
@@ -410,30 +340,7 @@ if ($curMariaDB) {
     Write-Skip 'Geen gepinde MariaDB versie gevonden in alpine docker-compose.yml'
 }
 
-# ----------- 5. PECL memcached -----------------------------------------------
-
-Write-Header 'PECL memcached extensie'
-if ($curPeclMemcached) {
-    Write-Info "Huidig: memcached-$curPeclMemcached"
-    $latestPecl = Get-LatestPeclExtensionVersion -Extension 'memcached'
-    Write-Info "Nieuwste: memcached-$latestPecl"
-
-    if ($latestPecl -and (Compare-SemVer $latestPecl $curPeclMemcached) -gt 0) {
-        Update-FileText 'Dockerfile' `
-            "memcached-$curPeclMemcached" "memcached-$latestPecl" 'Dockerfile PECL memcached versie'
-
-        if ($curReadmeMemcach) {
-            Update-FileText 'README.md' `
-                "memcached: v$curReadmeMemcach" "memcached: v$latestPecl" 'README.md memcached versie'
-        }
-    } else {
-        Write-Ok "PECL memcached $curPeclMemcached is actueel"
-    }
-} else {
-    Write-Skip 'Geen PECL memcached versie gevonden in Dockerfile'
-}
-
-# ----------- 6. index.html ghcr.io tags synchroon met docker-compose ----------
+# ----------- 4. index.html ghcr.io tags synchroon met docker-compose ----------
 
 Write-Header 'index.html ghcr.io image tags'
 $anyGhcrUpdate = $false

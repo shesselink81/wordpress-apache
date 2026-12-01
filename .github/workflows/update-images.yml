@@ -53,14 +53,11 @@ jobs:
             Automatisch gegenereerde PR met nieuwere versies van de gebruikte Docker images.
 
             ### Gecontroleerde images
-            - WordPress Apache base image
+            - WordPress FPM-alpine base image
             - WordPress CLI image
             - MariaDB
-            - PECL memcached extensie
 
             ### Bijgewerkte bestanden
-            - `Dockerfile`
-            - `docker-compose.yml`
             - `wordpress-alpine/Dockerfile`
             - `wordpress-alpine/docker-compose.yml`
             - `wordpress-alpine/chart/source/Chart.yaml`
